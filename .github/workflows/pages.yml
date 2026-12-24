@@ -1,4 +1,4 @@
-name: Deploy Sands of Citadel v12 to GitHub Pages
+name: Deploy Sands of Citadel v13 to GitHub Pages
 
 on:
   push:
@@ -26,7 +26,7 @@ jobs:
       - name: Stage index.html
         run: |
           mkdir -p _site
-          cp sands-of-citadel-v12.txt _site/index.html
+          cp sands-of-citadel-v13.txt _site/index.html
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
