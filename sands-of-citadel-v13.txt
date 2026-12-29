@@ -8,7 +8,7 @@
     />
     <meta name="theme-color" content="#241c33" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23241c33'/%3E%3Cpolygon points='16,4 25,16 16,28 7,16' fill='%23f5c248'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23241c33'/%3E%3C/svg%3E" />
-    <title>Sands of Citadel v18 - Real Bevy 0.20.1 WASM</title>
+    <title>Sands of Citadel v19 - Real Bevy 0.20.1 WASM</title>
     <style>
       *,
       *::before,
@@ -372,7 +372,7 @@
   <body>
     <div id="loading">
       <div class="badge">Real Bevy 0.20.1 &bull; Rust WASM (4.22 MiB gz &rarr; 13.9 MiB)</div>
-      <h1 class="title">SANDS OF CITADEL v18</h1>
+      <h1 class="title">SANDS OF CITADEL v19</h1>
       <div class="progress-wrap">
         <div id="progress-bar" class="progress-bar"></div>
       </div>
@@ -382,8 +382,9 @@
     <div id="diag-pill" class="hidden">0/4 HTML Loaded</div>
 
     <div id="webgl-fallback" role="alert">
-      <h2>WebGL2 Required</h2>
-      <p>WebGL2 is disabled or unavailable in this browser. Enable hardware acceleration or open in a WebGL2 browser.</p>
+      <h2>WebGL2 Unavailable</h2>
+      <p id="webgl-fallback-reason">Bevy could not initialize a WebGL2 graphics context in this browser.</p>
+      <p style="margin-top:10px;font-size:12px;opacity:0.85;">Try enabling hardware acceleration in browser settings, closing extra GPU-heavy tabs, or opening this link in Chrome, Firefox, Edge, or Safari instead of an in-app viewer.</p>
     </div>
 
     <div id="fatal-error" role="alert"></div>
@@ -478,7 +479,7 @@
         } catch (_) {}
       }
 
-      function showWebglFallback() {
+      function showWebglFallback(reason) {
         try {
           if (loadingEl) {
             loadingEl.classList.add("hidden");
@@ -486,14 +487,28 @@
           }
           if (errorBox) errorBox.style.display = "none";
           if (diagPill) diagPill.classList.add("hidden");
+          const reasonEl = document.getElementById("webgl-fallback-reason");
+          if (reasonEl && reason) {
+            reasonEl.textContent = String(reason).slice(0, 320);
+          }
           if (webglFallbackEl) webglFallbackEl.style.display = "block";
         } catch (_) {}
       }
 
+      function isLikelyWebglInitFailure(msg) {
+        if (!glRef && (gl2NullSeen || !lastGlProbe.hasClass)) return true;
+        return /webgl|wgpu|adapter|surface|getcontext|find.*canvas/i.test(String(msg || ""));
+      }
+
       function showError(err) {
         if (isWinitControlFlow(err)) return;
+        const rawMsg = (err && err.message ? String(err.message) + "\n" : "") + (err && err.stack ? String(err.stack) : String(err || "Unknown error"));
+        if (isLikelyWebglInitFailure(rawMsg) && !glRef) {
+          showWebglFallback(buildWebglReason(lastGlProbe, err));
+          return;
+        }
         errCount += 1;
-        const msg = (err && err.message ? String(err.message) + "\n" : "") + (err && err.stack ? String(err.stack) : String(err || "Unknown error"));
+        const msg = rawMsg;
         try {
           if (errorBox) {
             errorBox.textContent = "Sands of Citadel runtime error:\n" + msg;
@@ -510,6 +525,10 @@
         try {
           const joined = args.map((a) => (a && a.stack ? String(a.stack) : String(a))).join(" ");
           if (!isWinitControlFlow(joined)) {
+            if (!glRef && isLikelyWebglInitFailure(joined)) {
+              showWebglFallback(buildWebglReason(lastGlProbe, new Error(joined.slice(0, 260))));
+              return origConsoleError(...args);
+            }
             errCount += 1;
             updateDiagVisibility();
             if (errorBox && errorBox.style.display !== "block") {
@@ -531,23 +550,28 @@
         if (err && !isWinitControlFlow(err)) showError(err);
       });
 
+      let gl2NullSeen = false;
+      let gl2AttemptCount = 0;
+      let lastGlProbe = { hasClass: typeof WebGL2RenderingContext !== "undefined", gl2Ok: false, gl1Ok: false, version: null, error: null };
       const origGetContext = HTMLCanvasElement.prototype.getContext;
       try {
         HTMLCanvasElement.prototype.getContext = function (type, attrs) {
           const ctx = origGetContext.call(this, type, attrs);
           try {
             if (this === canvas && (type === "webgl2" || type === "webgl")) {
+              if (type === "webgl2") gl2AttemptCount += 1;
               if (ctx) {
                 glRef = ctx;
+                if (type === "webgl2") gl2NullSeen = false;
                 let ver = type;
                 try {
                   const v = ctx.getParameter(ctx.VERSION);
                   if (v) ver = String(v).replace(/\s*\(.*$/, "").trim().slice(0, 18) || type;
                 } catch (_) {}
                 glInfo = ver;
-              } else {
+              } else if (!glRef) {
                 glInfo = type + ":null";
-                if (type === "webgl2") showWebglFallback();
+                if (type === "webgl2") gl2NullSeen = true;
               }
             }
           } catch (_) {}
@@ -555,23 +579,61 @@
         };
       } catch (_) {}
 
-      function probeWebGL2Available() {
+      function probeWebGL2Diagnostic() {
+        const info = {
+          hasClass: typeof WebGL2RenderingContext !== "undefined",
+          gl2Ok: false,
+          gl1Ok: false,
+          version: null,
+          error: null,
+        };
         try {
           const testCanvas = document.createElement("canvas");
           const gl2 = origGetContext.call(testCanvas, "webgl2");
-          if (!gl2) return false;
-          try {
-            const v = gl2.getParameter(gl2.VERSION);
-            if (v) glInfo = String(v).replace(/\s*\(.*$/, "").trim().slice(0, 18) || "webgl2";
-          } catch (_) {}
-          try {
-            const ext = gl2.getExtension("WEBGL_lose_context");
-            if (ext) ext.loseContext();
-          } catch (_) {}
-          return true;
-        } catch (_) {
-          return false;
+          if (gl2) {
+            info.gl2Ok = true;
+            try {
+              const v = gl2.getParameter(gl2.VERSION);
+              if (v) {
+                info.version = String(v).replace(/\s*\(.*$/, "").trim().slice(0, 18) || "webgl2";
+                glInfo = info.version;
+              }
+            } catch (_) {}
+            try {
+              const ext = gl2.getExtension("WEBGL_lose_context");
+              if (ext) ext.loseContext();
+            } catch (_) {}
+          } else {
+            const gl1 = origGetContext.call(testCanvas, "webgl");
+            if (gl1) {
+              info.gl1Ok = true;
+              try {
+                const ext1 = gl1.getExtension("WEBGL_lose_context");
+                if (ext1) ext1.loseContext();
+              } catch (_) {}
+            }
+          }
+        } catch (err) {
+          info.error = err && err.message ? String(err.message) : String(err);
         }
+        return info;
+      }
+
+      function buildWebglReason(probe, runtimeErr) {
+        const errMsg = runtimeErr && runtimeErr.message ? String(runtimeErr.message) : String(runtimeErr || "");
+        if (!probe.hasClass) {
+          return "This browser or in-app viewer does not expose WebGL2RenderingContext.";
+        }
+        if (probe.gl1Ok && !probe.gl2Ok && !glRef) {
+          return "Only WebGL1 is available in this session; WebGL2 appears disabled (hardware acceleration off, GPU driver blocklisted, or WebGL2 flag disabled).";
+        }
+        if (errMsg) {
+          return "Runtime WebGL2 initialization failed: " + errMsg;
+        }
+        if (probe.error) {
+          return "WebGL2 context probe threw an error: " + probe.error;
+        }
+        return "WebGL2 context creation returned null (hardware acceleration may be disabled, blocked by policy, or out of active GPU context slots).";
       }
 
       function preSizeCanvas() {
@@ -3272,11 +3334,9 @@ async function __wbg_init_once(module_or_path) {
       }
 
       async function boot() {
-        // Bug 4 fix: check WebGL2 availability BEFORE decoding/starting Bevy WASM
-        if (!probeWebGL2Available()) {
-          showWebglFallback();
-          return;
-        }
+        // v19: non-blocking WebGL2 diagnostic probe (never hard-abort before Bevy/wgpu tries)
+        const glProbe = probeWebGL2Diagnostic();
+        lastGlProbe = glProbe;
 
         let gzBytes;
         let wasmBuffer;
@@ -3314,13 +3374,24 @@ async function __wbg_init_once(module_or_path) {
             headers: { "Content-Type": "application/wasm" },
           });
           await __wbg_init({ module_or_path: wasmResponse });
+          if (!glRef && gl2NullSeen && !glProbe.gl2Ok) {
+            showWebglFallback(buildWebglReason(glProbe, null));
+            return;
+          }
           finishLoading();
         } catch (err) {
           if (isWinitControlFlow(err)) {
             finishLoading();
             return;
           }
-          showError(new Error("WASM initialization failed: " + (err && err.message ? err.message : String(err))));
+          const msg = err && err.message ? String(err.message) : String(err || "");
+          const isWebglErr = (!glRef && (gl2NullSeen || !glProbe.gl2Ok || !glProbe.hasClass))
+            || /webgl|wgpu|adapter|surface|getcontext|find.*canvas/i.test(msg);
+          if (isWebglErr) {
+            showWebglFallback(buildWebglReason(glProbe, err));
+            return;
+          }
+          showError(new Error("WASM initialization failed: " + msg));
         }
       }
 
